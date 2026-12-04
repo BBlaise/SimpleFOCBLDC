@@ -103,9 +103,13 @@ struct BLDC_Params {
 class SimpleFOCBLDC {
   public:
     // Constructor & Deconstructor
+    // Create a wrapper for later pin and parameter configuration.
     SimpleFOCBLDC() {};
+    // Store the pin assignments for later configuration.
     SimpleFOCBLDC(BLDC_Pins pins_) { setPins(pins_); };
+    // Store both the pin assignments and motor parameters.
     SimpleFOCBLDC(BLDC_Pins pins_, BLDC_Params params_) { setPins(pins_); setParams(params_); };
+    // Leave the linked objects under the caller's ownership.
     virtual ~SimpleFOCBLDC() {};
 
     // Linked Objects
@@ -116,12 +120,17 @@ class SimpleFOCBLDC {
     InlineCurrentSense* current_sense = nullptr;
 
     // Setters
+    // Store the motor driver and current-sense pin assignments.
     void setPins(BLDC_Pins pins_) {this->pins = pins_;};
     void setParams(BLDC_Params params_);
 //    void setEncoder(Encoder* encoder_) {this->encoder = encoder_;};
+    // Store the caller's SPI shaft sensor.
     void setShaftSensor(MagneticSensorSPI* shaft_sensor_) {this->shaft_sensor = shaft_sensor_;};
+    // Store the caller's three-PWM motor driver.
     void setDriver(BLDCDriver3PWM* driver_) {this->driver = driver_;};
+    // Store the caller's SimpleFOC motor.
     void setMotor(BLDCMotor* motor_) { this->motor = motor_; };
+    // Store the caller's optional inline current sensor.
     void setCurrentSense(InlineCurrentSense* current_sense_) { this->current_sense = current_sense_; } ;
 
     // Methods
@@ -191,7 +200,9 @@ class SimpleFOCBLDC {
     BLDC_Pins pins;
 };
 
+// Convert requested torque to a current target in amps.
 float SimpleFOCBLDC::commandTorque(float commanded_torque) {
+  // Avoid dividing by zero when no torque constant is available.
   if (kt == 0.0f) {
     target_current = 0.0f;
     return 0.0f;
@@ -205,6 +216,7 @@ float SimpleFOCBLDC::commandTorque(float commanded_torque) {
   target_torque = commanded_torque;
   target_current = (commanded_torque - torque_intercept) / kt;
 
+  // Apply symmetric current bounds when a positive limit is configured.
   if (current_limit > 0.0f) {
     target_current = constrain(target_current, -current_limit, current_limit);
   }
@@ -212,10 +224,13 @@ float SimpleFOCBLDC::commandTorque(float commanded_torque) {
   return target_current;
 }
 
+// Refresh shaft, current, and voltage readings from the available links.
 void SimpleFOCBLDC::readSensors(bool lpf_velocity) {
   if (shaft_sensor != nullptr) {
+    // Update the sensor before reading velocity and angle.
     shaft_sensor->update();
 
+    // Use the motor's filtered velocity when requested.
     if (motor != nullptr && lpf_velocity == true) {
       shaft_velocity = motor->shaftVelocity();
     }
@@ -237,6 +252,7 @@ void SimpleFOCBLDC::readSensors(bool lpf_velocity) {
     current_dc = current_sense->getDCCurrent();
 
     if (motor != nullptr) {
+      // Use electrical angle to express the measured currents on the motor's d and q axes.
       foc_current = current_sense->getFOCCurrents(motor->electricalAngle());
       current_q = foc_current.q;
       current_d = foc_current.d;
@@ -249,11 +265,13 @@ void SimpleFOCBLDC::readSensors(bool lpf_velocity) {
   }
 }
 
+// Use the motor's current shaft angle as the reporting zero.
 void SimpleFOCBLDC::tareSensor(void) {
   shaft_angle_offset = motor->shaftAngle();
   shaft_angle = 0.0f;
 }
 
+// Copy the supplied motor and controller settings into the wrapper.
 void SimpleFOCBLDC::setParams(BLDC_Params params_) {
   this->ppr = params_.ppr;
   this->cpr = params_.cpr;
@@ -280,6 +298,7 @@ void SimpleFOCBLDC::setParams(BLDC_Params params_) {
   this->current_c_gain = params_.current_c_gain;
 }
 
+// Link the shaft sensor and set the motor's alignment parameters.
 void SimpleFOCBLDC::configureShaftSensor(void) {
   this->motor->linkSensor(this->shaft_sensor);
   this->motor->sensor_direction = sensor_direction;
@@ -287,6 +306,7 @@ void SimpleFOCBLDC::configureShaftSensor(void) {
   this->motor->voltage_sensor_align = align_voltage;
 }
 
+// Set the Teensy PWM frequency in hertz for all three phases.
 void SimpleFOCBLDC::configurePWM(int pwm_freq) {    // pwm_freq as parameter
   // analogWriteResolution(8);
   analogWriteFrequency(this->pins.phaseA_pwm_pin, pwm_freq);
@@ -294,6 +314,7 @@ void SimpleFOCBLDC::configurePWM(int pwm_freq) {    // pwm_freq as parameter
   analogWriteFrequency(this->pins.phaseC_pwm_pin, pwm_freq);
 }
 
+// Set the supply voltage, output limit, and PWM frequency for the driver.
 void SimpleFOCBLDC::configureDriver(void) {
   this->driver->voltage_power_supply = this->supply_voltage;
   this->driver->voltage_limit = this->voltage_limit;
@@ -301,7 +322,9 @@ void SimpleFOCBLDC::configureDriver(void) {
   configurePWM(this->pwm_freq);
 }
 
+// Link and configure the motor, then select its control mode.
 void SimpleFOCBLDC::configureMotor(bool already_linked = false) {
+  // Apply the driver link and limits during initial configuration.
   if (already_linked == false) {
     this->motor->voltage_sensor_align = this->align_voltage;
     this->motor->velocity_limit = this->velocity_limit;
@@ -311,6 +334,7 @@ void SimpleFOCBLDC::configureMotor(bool already_linked = false) {
     this->motor->linkDriver(this->driver);
   }
 
+  // Select open-loop or feedback control for motion, or torque mode for voltage and current.
   if (this->control_mode == BLDCMotionControlMode::VelocityControl && this->closed_loop == false) this->motor->controller = MotionControlType::velocity_openloop;
   else if (this->control_mode == BLDCMotionControlMode::VelocityControl && this->closed_loop == true) this->motor->controller = MotionControlType::velocity;
   else if (this->control_mode == BLDCMotionControlMode::PositionControl && this->closed_loop == false) this->motor->controller = MotionControlType::angle_openloop;
@@ -333,10 +357,12 @@ void SimpleFOCBLDC::configureMotor(bool already_linked = false) {
   }
 }
 
+// Link the current sensor to the driver and motor, then adjust gains and alignment.
 void SimpleFOCBLDC::configureCurrentSense(bool skip_align = false) {
   this->current_sense->linkDriver(this->driver);
   this->motor->linkCurrentSense(this->current_sense);
   
+  // Scale the existing SimpleFOC gains by the configured channel multipliers.
   this->current_sense->gain_a *= current_a_gain;         // SimpleFOC
   this->current_sense->gain_b *= current_b_gain;         // SimpleFOC
   this->current_sense->gain_c *= current_c_gain;         // SimpleFOC
@@ -344,7 +370,9 @@ void SimpleFOCBLDC::configureCurrentSense(bool skip_align = false) {
   this->current_sense->skip_align = skip_align;
 }
 
+// Initialize the linked components and return the FOC result when alignment runs.
 int SimpleFOCBLDC::initialize(void) {
+  // Initialize the sensor and driver before starting the motor.
   this->shaft_sensor->init();
 
   this->driver->init();
@@ -352,9 +380,11 @@ int SimpleFOCBLDC::initialize(void) {
   if (this->current_sense != nullptr) this->current_sense->init();
 
   this->motor->init();
+  // Keep the default result for modes that skip FOC initialization.
   int result = -1;
   if (this->closed_loop == true || this->control_mode == BLDCMotionControlMode::VoltageControl) {
     result = this->motor->initFOC();  // align sensor and start FOC
+    // Store the electrical zero and direction reported by the motor.
     this->zero_electric_angle = this->motor->zero_electric_angle;
     this->sensor_direction = (Direction)this->motor->sensor_direction;
     Serial3.println(zero_electric_angle, 4);
@@ -371,8 +401,10 @@ int SimpleFOCBLDC::initialize(void) {
   return result;
 }
 
+// Apply position, velocity, and current tuning to the linked motor.
 void SimpleFOCBLDC::updateGains(BLDC_Gains gains_) {
   this->gains = gains_;
+  // For position and velocity, a value of -1 keeps the existing setting.
   if (gains.P_pos != -1) motor->P_angle.P = gains.P_pos;    
   if (gains.I_pos != -1) motor->P_angle.I = gains.I_pos;
   if (gains.D_pos != -1) motor->P_angle.D = gains.D_pos;
@@ -385,6 +417,7 @@ void SimpleFOCBLDC::updateGains(BLDC_Gains gains_) {
   if (gains.tf_vel != -1) motor->LPF_velocity.Tf = gains.tf_vel;
   if (gains.output_ramp_vel != -1) motor->PID_velocity.output_ramp = gains.output_ramp_vel;
 
+  // Apply q-axis and d-axis current gains, ramps, and filters.
   this->motor->PID_current_q.P = gains.Pq;                       // 3    - Arduino UNO/MEGA
   this->motor->PID_current_q.I = gains.Iq;                    // 300  - Arduino UNO/MEGA
   this->motor->PID_current_q.D = gains.Dq;
@@ -400,6 +433,7 @@ void SimpleFOCBLDC::updateGains(BLDC_Gains gains_) {
   if (gains.q_tf != -1) this->motor->LPF_current_d.Tf = gains.d_tf;                         // 0.01 - Arduino UNO/MEGA
 }
 
+// Switch the motor controller to velocity mode.
 void SimpleFOCBLDC::idleMotor(void) {
   this->motor->controller = MotionControlType::velocity;  
   // this->motor->controller = MotionControlType::velocity_openloop;
@@ -407,6 +441,7 @@ void SimpleFOCBLDC::idleMotor(void) {
   // this->motor->move(0);
 }
 
+// Store the caller-owned components for subsequent configuration.
 void SimpleFOCBLDC::linkBLDC(BLDC_Links& links) {
 	this->setShaftSensor(links.shaft_sensor);
 	this->setDriver(links.driver);
@@ -414,6 +449,7 @@ void SimpleFOCBLDC::linkBLDC(BLDC_Links& links) {
 	this->setCurrentSense(links.current_sense);
 }
 
+// Configure the linked sensor, PWM, driver, motor, and optional current sensing.
 void SimpleFOCBLDC::configureBLDC(void) {
 	this->configureShaftSensor();
 	this->configurePWM(this->pwm_freq);
@@ -422,6 +458,7 @@ void SimpleFOCBLDC::configureBLDC(void) {
 	if (this->current_sense != nullptr) this->configureCurrentSense(this->skip_align);
 }
 
+// Print the linked motor's controller gains and filter settings over Serial.
 void SimpleFOCBLDC::printGains(void) {
   Serial.println("Position gains:");
   Serial.print("  P: "); Serial.println(motor->P_angle.P, 6);
